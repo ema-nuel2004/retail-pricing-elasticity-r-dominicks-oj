@@ -1,0 +1,125 @@
+---
+title: "How much of a wholesale shock can orange juice absorb?"
+subtitle: "Dominick’s Finer Foods | Category pricing decision"
+format:
+  html:
+    theme: default
+    embed-resources: true
+    toc: true
+    toc-title: "Decision brief"
+    fig-width: 9
+    fig-height: 4.5
+execute:
+  echo: false
+  message: false
+  warning: false
+  error: false
+---
+
+```{r}
+source("scripts/03_price_optimization.R")
+runs <- policies()
+s <- compare(runs)
+pilot <- filter(runs, policy == "Pilot")
+best <- filter(runs, policy == "Optimized")
+hold <- filter(runs, policy == "Status quo")
+solo <- optimize_prices(elasticities = diag(diag(E)))
+cash <- scales::dollar_format(accuracy = .01)
+pct <- scales::percent_format(accuracy = .1)
+tab <- function(x) knitr::kable(x, format = "pipe", align = c("l", rep("r", ncol(x)-1)))
+```
+
+::: {.callout-tip}
+## Start with a controlled price test
+
+Raise nine products by **`r pct(max(pilot$move))`** and hold **Minute Maid 96 oz** and **Tree Fresh 64 oz** steady. The model projects **`r cash(s$margin[5]-s$margin[2])`** more gross margin per store-week than holding every price, while retaining **`r pct(s$volume[5]/s$volume[2])`** of volume. That still leaves a **`r cash(s$margin[1]-s$margin[5])`** gap to pre-shock margin.
+:::
+
+## Situation
+
+Across 83 stores and 121 weeks, the average store sold `r round(s$volume[1])` standardized 64 oz units per week. Dominick’s 64 oz and Minute Maid 64 oz together account for `r pct(sum(baseline$share[c(5,10)]))` of volume. Even modest switching between these packs can affect the category result.
+
+## Complication
+
+If unit cost starts at 60% of the realized price, a 10% wholesale increase takes gross margin from 40% to 34% when retail prices stay fixed. Raising all retail prices by 10% restores the percentage margin but reduces predicted volume by `r pct(1-s$volume[3]/s$volume[2])`. The resulting dollar margin still falls short of its starting level.
+
+## Question
+
+Which packs should take a price increase, and what does the retailer give up to keep at least 95% of category volume and 90% of each pack’s volume?
+
+## Answer
+
+```{r}
+tab(transmute(s, Plan = policy, Revenue = cash(revenue),
+              `64 oz units` = round(volume), Margin = cash(margin),
+              Rate = pct(rate), `Volume change` = pct(volume / first(volume) - 1)))
+```
+
+The profit search earns `r cash(s$margin[4]-s$margin[3])` more than flat pass-through per store-week. It pushes nine prices to the 15% ceiling and loses `r pct(1-s$volume[4]/s$volume[1])` of volume. These boundary solutions provide little evidence about how far prices could safely rise. The pilot scales the same log price changes down until both volume thresholds hold. Protecting volume this way costs `r cash(s$margin[4]-s$margin[5])` relative to the modeled optimum.
+
+```{r}
+ggplot(s, aes(volume, margin, color = policy)) +
+  geom_hline(yintercept = s$margin[1], linetype = 2, color = "grey65") +
+  geom_vline(xintercept = .95*s$volume[1], linetype = 3, color = "grey50") +
+  geom_point(size = 4) +
+  geom_text(aes(label = policy, hjust = ifelse(volume > 1580, 1.15, -.15)),
+            fontface = "bold", size = 3.6) +
+  scale_color_manual(values = c("#53616D","#A34300","#76549C","#0072B2","#007557")) +
+  scale_y_continuous(labels = scales::dollar, expand = expansion(mult = .13)) +
+  labs(x = "64 oz equivalents per store-week", y = "Weekly gross margin",
+       subtitle = "Dotted line marks 95% volume retention. Dashed line marks pre-shock margin.") +
+  theme_minimal(base_size = 12) + theme(legend.position = "none")
+```
+
+### Pack-level decisions
+
+**Dominick’s 128 oz** has the weakest estimated own response (`r round(E[11,11],2)`). **Florida Gold** and **Citrus Hill** have the strongest. Their modeled increases rely on demand shifting elsewhere in the category. Monitor these two first and roll back if either loses over 10% of volume against matched control stores.
+
+```{r}
+tab(transmute(pilot, Product = brand, Own = sprintf("%.2f",diag(E)),
+              `Own only` = pct(solo), Joint = pct(best$move), Pilot = pct(move),
+              `Pilot pack` = cash(pack), `Volume change` = pct(volume/q0-1),
+              `Margin gain` = cash(margin-hold$margin)))
+```
+
+Own is the estimated elasticity. Own only suppresses cross-price effects. Joint includes them. Pilot pack is the indicative price per actual package. Changes in volume and dollar margin compare the full pilot with unchanged retail prices after inflation.
+
+### Why competing prices matter
+
+A 1% increase in Tropicana 64 oz price is associated with a `r sprintf("%.2f",E[10,4])`% rise in Dominick’s 64 oz demand, all else equal. A discount works in the opposite direction and can cannibalize the store brand. Ignoring rival effects reverses the recommended direction between hold and raise for four products. Pricing each pack separately and then evaluating that plan with the full matrix gives up `r cash(s$margin[4]-sum(simulate_prices(solo)$margin))` per store-week.
+
+```{r}
+#| fig-height: 5.2
+ggplot(filter(effects, demand == driver), aes(estimate, reorder(demand, estimate))) +
+  geom_vline(xintercept = -1, color = "grey55", linetype = 2) +
+  geom_segment(aes(x = lower, xend = upper, yend = reorder(demand, estimate)),
+               color = "#0072B2", linewidth = .9) +
+  geom_point(color = "#14394D", size = 2.4) +
+  labs(x = "Own-price elasticity with 95% interval", y = NULL,
+       subtitle = "The dashed line marks unit elasticity.") +
+  theme_minimal(base_size = 12) +
+  theme(panel.grid.major.y = element_blank())
+```
+
+### Evidence and limits
+
+The common slope is `r round(coef(m1)[["log_price"]],2)`. The second model varies slopes by product. Both include brand, store and week effects plus feature and coupon controls. The final model fits each demand equation with all 11 prices, store and week effects, and promotions that vary within weeks. Standard errors cluster by store. The intervals are pointwise and exclude pricing-model uncertainty.
+
+Scanner prices are treated as dollars per ounce and movement as ounces. Baseline prices weight transactions by volume. Demand scales with the exponential of the elasticity matrix times the log price ratios. Optimized prices range from the baseline to the lower of a 15% increase and each product’s historical 95th percentile. Gross margin excludes fixed costs. The cost ratio and volume floors are planning assumptions.
+
+Prices may respond to expected demand. Shared promotions and correlated prices can make substitution estimates unstable. Test the basket in randomly assigned stores with comparable promotion schedules. Track gross margin, category volume and pack losses against controls before expanding.
+
+### Historical context
+
+```{r}
+seasonality
+```
+
+Cycles start at the first observed week. The third cycle is incomplete. Price dispersion below uses the standard deviation divided by the mean. Prices are per 64 oz.
+
+```{r}
+tab(transmute(baseline, Product = brand, Share = pct(share), Mean = cash(mean_price),
+              Dispersion = pct(cv), P05 = cash(low), P95 = cash(high)))
+```
+
+Source — [bayesm orangeJuice documentation](https://rdrr.io/cran/bayesm/man/orangeJuice.html), Dominick’s Finer Foods scanner panel.
